@@ -76,7 +76,7 @@
   </div>
 
   <script>
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbwdEIjk45jEC0lijnaBBFT7_izezP4rrUfx7xMNFB9l9g469Q7RP7MWN7wX_g8Aax9kKg/exec"; 
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbyEkAh0fefLhGgfkpmvgYhp25P7u-KSCdoBJukO2Z6_C39AHEWkmTH81r0gLzkMXnZcPA/exec"; 
 
     let isRecording = false;
     let myName = "";
@@ -84,7 +84,11 @@
     let lastFetchedRow = 0;
     let fetchTimer = null;
     let pingTimer = null;
-    let isProcessingSpeech = false;
+
+    // 강력 중복 차단 관련 변수
+    let lastProcessedText = "";
+    let lastProcessedTime = 0;
+    let isSending = false;
 
     const windowSpeech = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition;
@@ -96,25 +100,38 @@
       recognition.lang = 'ko-KR';
 
       recognition.onresult = (event) => {
-        if (isProcessingSpeech) return;
         const text = event.results[0][0].transcript.trim();
+        const now = Date.now();
 
-        if (text.length > 0) {
-          isProcessingSpeech = true;
-          sendToGoogleSheet(currentRoom, myName, text);
+        // 1) 빈 문자열 차단
+        if (text.length === 0) return;
+
+        // 2) 동일한 문장이 3.5초 이내에 다시 들어오면 전송 차단 (3~4번 반복 완벽 필터링)
+        if (text === lastProcessedText && (now - lastProcessedTime) < 3500) {
+          return;
         }
+
+        // 3) 전송 중 상태라면 중복 차단
+        if (isSending) return;
+
+        isSending = true;
+        lastProcessedText = text;
+        lastProcessedTime = now;
+
+        sendToGoogleSheet(currentRoom, myName, text);
       };
 
       recognition.onerror = () => {
-        isProcessingSpeech = false;
+        isSending = false;
       };
 
       recognition.onend = () => {
-        isProcessingSpeech = false;
+        isSending = false;
         if (isRecording) {
+          // 음성 인식 종료 후 0.5초(500ms) 여유를 두어 잔여 음성 중복 인식 방지
           setTimeout(() => {
             try { recognition.start(); } catch(e) {}
-          }, 300);
+          }, 500);
         }
       };
     } else {
@@ -166,6 +183,8 @@
       currentRoom = room;
       myName = nameInput.value.trim();
       lastFetchedRow = 0;
+      lastProcessedText = "";
+      lastProcessedTime = 0;
 
       document.getElementById("log").innerHTML = `<div class="item" style="color:#888; text-align:center;">--- [${currentRoom}] 회의 시작 ---</div>`;
 
@@ -204,8 +223,8 @@
       const url = `${GAS_URL}?action=speech&room=${encodeURIComponent(room)}&speaker=${encodeURIComponent(speaker)}&text=${encodeURIComponent(text)}`;
       
       fetch(url)
-        .then(() => { isProcessingSpeech = false; })
-        .catch(() => { isProcessingSpeech = false; });
+        .then(() => { isSending = false; })
+        .catch(() => { isSending = false; });
     }
 
     function sendPing() {
@@ -234,22 +253,4 @@
           }
 
           if (typeof data.totalRows !== 'undefined') {
-            lastFetchedRow = data.totalRows;
-          }
-
-          if (data.users) {
-            const userListDiv = document.getElementById("userList");
-            userListDiv.innerHTML = "";
-            data.users.forEach(user => {
-              const uDiv = document.createElement("div");
-              uDiv.className = "user-item " + (user === myName ? "me" : "");
-              uDiv.innerHTML = `<span>👤 ${user}</span> ${user === myName ? '<small>(나)</small>' : ''}`;
-              userListDiv.appendChild(uDiv);
-            });
-          }
-        })
-        .catch(err => console.error("동기화 에러:", err));
-    }
-  </script>
-</body>
-</html>
+            lastFetchedRow = data.totalRows

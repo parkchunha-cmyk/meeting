@@ -5,23 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>실시간 다중 회의록</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; max-width: 600px; margin: 0 auto; background: #f4f6f8; color: #333; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; max-width: 900px; margin: 0 auto; background: #f4f6f8; color: #333; }
     .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 15px; }
     h2 { text-align: center; margin-top: 10px; margin-bottom: 20px; }
     label { font-size: 13px; font-weight: bold; color: #666; display: block; margin-bottom: 5px; }
     input[type="text"], select { width: 100%; padding: 12px; font-size: 15px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box; margin-bottom: 12px; background: #fff; }
     button { width: 100%; padding: 13px; font-size: 16px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; transition: 0.2s; }
     .btn-start { background: #007bff; color: white; margin-bottom: 8px; }
-    .btn-start:hover { background: #0056b3; }
     .btn-stop { background: #dc3545; color: white; }
     .btn-refresh { background: #6c757d; color: white; padding: 8px 12px; font-size: 13px; width: auto; float: right; margin-top: -5px; }
     button:disabled { background: #e0e0e0; color: #a0a0a0; cursor: not-allowed; }
     #status { font-weight: bold; color: #28a745; margin-bottom: 12px; text-align: center; }
-    #log { border: 1px solid #edf2f7; padding: 15px; height: 350px; overflow-y: auto; background: #fafafa; border-radius: 8px; }
+    
+    /* 레이아웃 분할: 왼쪽 회의록, 오른쪽 참석자 명단 */
+    .main-layout { display: flex; gap: 15px; flex-wrap: wrap; }
+    .chat-section { flex: 2; min-width: 300px; }
+    .user-section { flex: 1; min-width: 200px; }
+
+    #log { border: 1px solid #edf2f7; padding: 15px; height: 380px; overflow-y: auto; background: #fafafa; border-radius: 8px; }
+    #userList { border: 1px solid #edf2f7; padding: 15px; height: 380px; overflow-y: auto; background: #fafafa; border-radius: 8px; }
+    
     .item { margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #e9ecef; font-size: 15px; line-height: 1.4; word-break: break-all; }
+    .user-item { padding: 8px 12px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 8px; font-size: 14px; display: flex; align-items: center; justify-content: space-between; }
+    .user-item.me { border-color: #007bff; background: #ebf5ff; font-weight: bold; color: #0056b3; }
     .my-speech { color: #0056b3; font-weight: bold; }
     .other-speech { color: #212529; }
-    .room-select-group { display: flex; gap: 8px; }
     .clearfix::after { content: ""; clear: both; display: table; }
   </style>
 </head>
@@ -40,10 +48,10 @@
       <option value="NEW">+ 새 회의방 직접 만들기</option>
     </select>
 
-    <input type="text" id="roomName" placeholder="회의명을 입력하세요 (예: 7월 주간회의)" style="display:none;" />
+    <input type="text" id="roomName" placeholder="회의명을 입력하세요 (예: 8월 직원회의)" style="display:none;" />
 
     <label>참석자 이름</label>
-    <input type="text" id="userName" placeholder="이름을 입력하세요 (예: 홍길동)" />
+    <input type="text" id="userName" placeholder="이름을 입력하세요 (예: 박춘하)" />
     
     <button id="startBtn" class="btn-start" onclick="startMeeting()">회의 입장 및 녹음 시작</button>
     <button id="stopBtn" class="btn-stop" onclick="stopMeeting()" disabled>퇴장 및 녹음 중지</button>
@@ -51,19 +59,33 @@
 
   <div class="card">
     <div id="status">상태: 회의 선택 대기 중</div>
-    <div id="log">
-      <div class="item" style="color:#888; text-align:center;">--- 회의에 입장하면 실시간 대화가 표시됩니다 ---</div>
+    
+    <div class="main-layout">
+      <div class="chat-section">
+        <label>실시간 대화 내용</label>
+        <div id="log">
+          <div class="item" style="color:#888; text-align:center;">--- 회의에 입장하면 대화가 표시됩니다 ---</div>
+        </div>
+      </div>
+      
+      <div class="user-section">
+        <label>현재 참석자 명단</label>
+        <div id="userList">
+          <div style="color:#888; text-align:center; padding-top: 20px;">참석자 없음</div>
+        </div>
+      </div>
     </div>
   </div>
 
   <script>
-    const GAS_URL = "https://script.google.com/macros/s/AKfycby9pjm9zpjl-TSnmdq-hPZl6-CHECs5t2TB3GUaQAP_5Ff2bkNOAIlFV0cgJ9MARSEyBA/exec"; 
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbwniMKLg1d7F-7fW6A3-7srkgnaU9bU9pF5qhamztjLr2Lj2ax5AzIl1kD9fkdKsYHnkw/exec"; 
 
     let isRecording = false;
     let myName = "";
     let currentRoom = "";
     let lastFetchedRow = 0;
     let fetchTimer = null;
+    let pingTimer = null;
 
     const windowSpeech = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition;
@@ -71,16 +93,18 @@
     if (windowSpeech) {
       recognition = new windowSpeech();
       recognition.continuous = true;
-      recognition.interimResults = false;
+      recognition.interimResults = true; // 실시간 처리 허용
       recognition.lang = 'ko-KR';
 
       recognition.onresult = (event) => {
-        const lastResultIndex = event.results.length - 1;
-        const text = event.results[lastResultIndex][0].transcript.trim();
-
-        if (text.length > 0) {
-          // 중복 방지를 위해 내 화면에 직접 추가하지 않고 구글 시트로만 전송
-          sendToGoogleSheet(currentRoom, myName, text);
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          // isFinal이 true인 완전히 완료된 문장만 구글 시트로 1회 전송
+          if (event.results[i].isFinal) {
+            const text = event.results[i][0].transcript.trim();
+            if (text.length > 0) {
+              sendToGoogleSheet(currentRoom, myName, text);
+            }
+          }
         }
       };
 
@@ -145,9 +169,9 @@
 
       currentRoom = room;
       myName = nameInput.value.trim();
-      lastFetchedRow = 0; // 입장 시 카운트 초기화
+      lastFetchedRow = 0;
 
-      document.getElementById("log").innerHTML = `<div class="item" style="color:#888; text-align:center;">--- [${currentRoom}] 회의 기록 시작 ---</div>`;
+      document.getElementById("log").innerHTML = `<div class="item" style="color:#888; text-align:center;">--- [${currentRoom}] 회의 시작 ---</div>`;
 
       select.disabled = true;
       roomInput.disabled = true;
@@ -156,12 +180,14 @@
 
       document.getElementById("startBtn").disabled = true;
       document.getElementById("stopBtn").disabled = false;
-      document.getElementById("status").innerText = `상태: [${currentRoom}] - [${myName}]님참여 중`;
+      document.getElementById("status").innerText = `상태: [${currentRoom}] - [${myName}]님 참여 중`;
       
       recognition.start();
 
-      // 1.5초마다 구글 시트 신규 발언 불러오기
-      fetchTimer = setInterval(fetchSheetData, 1500);
+      // 접속 신호 전송 및 주기적 갱신 시작 (1.5초 주기)
+      sendPing();
+      pingTimer = setInterval(sendPing, 10000); // 10초마다 출석 유지 갱신
+      fetchTimer = setInterval(fetchData, 1500);
     }
 
     function stopMeeting() {
@@ -175,12 +201,14 @@
       
       if (recognition) recognition.stop();
       if (fetchTimer) clearInterval(fetchTimer);
+      if (pingTimer) clearInterval(pingTimer);
     }
 
     function sendToGoogleSheet(room, speaker, text) {
       if (!GAS_URL) return;
 
       const formData = new URLSearchParams();
+      formData.append("action", "speech");
       formData.append("room", room);
       formData.append("speaker", speaker);
       formData.append("text", text);
@@ -193,25 +221,51 @@
       });
     }
 
-    function fetchSheetData() {
+    function sendPing() {
+      if (!currentRoom || !myName) return;
+      const formData = new URLSearchParams();
+      formData.append("action", "ping");
+      formData.append("room", currentRoom);
+      formData.append("speaker", myName);
+
+      fetch(GAS_URL, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formData.toString()
+      });
+    }
+
+    function fetchData() {
       fetch(`${GAS_URL}?action=read&room=${encodeURIComponent(currentRoom)}&lastRow=${lastFetchedRow}`)
         .then(res => res.json())
         .then(data => {
-          if (data && data.length > 0) {
+          if (!data) return;
+
+          // 1. 대화 내역 업데이트
+          if (data.speeches && data.speeches.length > 0) {
             const logDiv = document.getElementById("log");
-            
-            data.forEach(row => {
+            data.speeches.forEach(row => {
               const [speaker, text, rowNum] = row;
-              
               const item = document.createElement("div");
               item.className = "item " + (speaker === myName ? "my-speech" : "other-speech");
               item.innerHTML = `<strong>[${speaker}]</strong>: ${text}`;
               logDiv.appendChild(item);
-              
               lastFetchedRow = rowNum;
             });
-
             logDiv.scrollTop = logDiv.scrollHeight;
+          }
+
+          // 2. 참석자 명단 업데이트
+          if (data.users) {
+            const userListDiv = document.getElementById("userList");
+            userListDiv.innerHTML = "";
+            data.users.forEach(user => {
+              const uDiv = document.createElement("div");
+              uDiv.className = "user-item " + (user === myName ? "me" : "");
+              uDiv.innerHTML = `<span>👤 ${user}</span> ${user === myName ? '<small>(나)</small>' : ''}`;
+              userListDiv.appendChild(uDiv);
+            });
           }
         })
         .catch(err => console.error("동기화 에러:", err));

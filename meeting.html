@@ -3,136 +3,126 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>실시간 회의록</title>
+  <title>자동 회의록 작성기</title>
   <style>
-    body { font-family: sans-serif; padding: 15px; font-size: 15px; }
-    .box { border: 1px solid #ccc; padding: 12px; margin-bottom: 12px; border-radius: 6px; }
-    input { padding: 8px; font-size: 14px; width: 65%; }
-    button { padding: 8px 12px; font-size: 14px; cursor: pointer; border-radius: 4px; border: 1px solid #ccc; }
-    
-    /* 참석자 ON/OFF 버튼 스타일 */
-    .speaker-btn { margin: 4px; padding: 10px 15px; background-color: #f0f0f0; border: 2px solid #ccc; font-weight: bold; }
-    .speaker-btn.active { background-color: #28a745; color: white; border-color: #1e7e34; }
-    
-    /* 녹음 컨트롤 버튼 */
-    .control-btn { width: 48%; padding: 12px; font-weight: bold; color: white; border: none; }
-    #startBtn { background-color: #007bff; }
-    #stopBtn { background-color: #dc3545; }
-    button:disabled { background-color: #ccc !important; border-color: #ccc !important; }
-    
-    #log { border: 1px solid #ddd; padding: 10px; height: 250px; overflow-y: scroll; border-radius: 4px; background: #fafafa; }
+    body { font-family: sans-serif; padding: 20px; max-width: 600px; margin: 0 auto; }
+    button { padding: 12px 20px; font-size: 16px; margin-right: 10px; cursor: pointer; }
+    #status { margin: 15px 0; font-weight: bold; color: #007bff; }
+    #log { border: 1px solid #ccc; padding: 15px; height: 300px; overflow-y: auto; background: #f9f9f9; }
+    .item { margin-bottom: 8px; border-bottom: 1px dashed #ddd; padding-bottom: 5px; }
   </style>
 </head>
 <body>
 
-  <h3>1. 참석자 등록</h3>
-  <div class="box">
-    <input type="text" id="nameInput" placeholder="참석자 이름 입력">
-    <button id="addSpeakerBtn">추가하기</button>
-    <div id="speakerList" style="margin-top: 10px;">
-      <!-- 생성된 참석자 버튼 위치 -->
-    </div>
+  <h2>자동 회의록 작성기</h2>
+  
+  <div>
+    <button id="startBtn" onclick="startMeeting()">회의 시작 (녹음)</button>
+    <button id="stopBtn" onclick="stopMeeting()" disabled>회의 종료</button>
   </div>
 
-  <h3>2. 회의 진행</h3>
-  <div class="box">
-    <p>현재 발언자: <strong id="currentSpeakerDisplay" style="color: blue;">미지정 (버튼 터치)</strong></p>
-    <button id="startBtn" class="control-btn">녹음 시작</button>
-    <button id="stopBtn" class="control-btn" disabled>녹음 중지</button>
-  </div>
+  <div id="status">상태: 대기 중</div>
 
-  <div id="log"></div>
+  <div id="log">
+    <div class="item">--- 회의 기록 시작 ---</div>
+  </div>
 
   <script>
-    // 1단계에서 복사한 Apps Script URL 입력
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbyGVqM9o1gvAoWwc5KvN6Vo5-xr-JECJ82hxVioLsmPE7gdqq_ipTAljsOBXZCXQ8nOyw/exec"; 
-    
-    let currentSpeaker = "";
-    const nameInput = document.getElementById('nameInput');
-    const addSpeakerBtn = document.getElementById('addSpeakerBtn');
-    const speakerList = document.getElementById('speakerList');
-    const currentSpeakerDisplay = document.getElementById('currentSpeakerDisplay');
-    
-    const startBtn = document.getElementById('startBtn');
-    const stopBtn = document.getElementById('stopBtn');
-    const logDiv = document.getElementById('log');
+    // 본인의 Google Apps Script 웹 앱 URL을 붙여넣으세요.
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbyEkAh0fefLhGgfkpmvgYhp25P7u-KSCdoBJukO2Z6_C39AHEWkmTH81r0gLzkMXnZcPA/exec"; 
 
-    // 참석자 추가 기능
-    addSpeakerBtn.onclick = () => {
-      const name = nameInput.value.trim();
-      if (!name) return alert("이름을 입력해주세요.");
-      
-      const btn = document.createElement('button');
-      btn.innerText = name;
-      btn.className = 'speaker-btn';
-      
-      // 발언자 ON/OFF 토글 기능
-      btn.onclick = () => {
-        if (btn.classList.contains('active')) {
-          // ON -> OFF
-          btn.classList.remove('active');
-          currentSpeaker = "";
-          currentSpeakerDisplay.innerText = "미지정 (버튼 터치)";
-        } else {
-          // OFF -> ON (다른 버튼은 OFF 처리)
-          document.querySelectorAll('.speaker-btn').forEach(b => b.classList.remove('active'));
-          btn.classList.add('active');
-          currentSpeaker = name;
-          currentSpeakerDisplay.innerText = name;
-        }
-      };
-      
-      speakerList.appendChild(btn);
-      nameInput.value = "";
-    };
+    let isRecording = false;
+    let speakerIndex = 1; // 참석자 1부터 시작
+    const windowSpeech = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition;
 
-    // 음성 인식 설정
-    window.SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    
-    if (!window.SpeechRecognition) {
-      alert("Chrome 브라우저를 이용해 주세요.");
-    } else {
-      const recognition = new SpeechRecognition();
-      recognition.interimResults = false;
+    if (windowSpeech) {
+      recognition = new windowSpeech();
+      recognition.continuous = true; // 연속 인식
+      recognition.interimResults = false; // 최종 발언만 인식
       recognition.lang = 'ko-KR';
-      recognition.continuous = true;
 
       recognition.onresult = (event) => {
         const lastResultIndex = event.results.length - 1;
         const text = event.results[lastResultIndex][0].transcript.trim();
-        const speaker = currentSpeaker || "미지정";
 
         if (text.length > 0) {
-          logDiv.innerHTML += `<p><strong>[${speaker}]</strong>: ${text}</p>`;
-          logDiv.scrollTop = logDiv.scrollHeight;
+          const currentSpeaker = "참석자 " + speakerIndex;
           
-          fetch(GAS_URL, {
-            method: "POST",
-            body: JSON.stringify({ speaker: speaker, text: text })
-          }).catch(err => console.error("전송 실패:", err));
+          // 화면 출력
+          appendLog(currentSpeaker, text);
+          
+          // 구글 시트로 전송
+          sendToGoogleSheet(currentSpeaker, text);
+
+          // 다음 발언자는 번호 자동 증가 (참석자 1 -> 참석자 2 -> 참석자 3)
+          speakerIndex++; 
         }
       };
 
+      recognition.onerror = (event) => {
+        console.error("음성 인식 오류:", event.error);
+      };
+
       recognition.onend = () => {
-        if (!startBtn.disabled) return;
-        setTimeout(() => {
-          try { recognition.start(); } catch(e) {}
-        }, 100);
+        // 녹음 진행 중 세션 끊김 시 자동 재연결
+        if (isRecording) {
+          setTimeout(() => {
+            try { recognition.start(); } catch(e) {}
+          }, 300);
+        }
       };
+    } else {
+      alert("이 브라우저는 음성 인식을 지원하지 않습니다. Chrome을 이용해 주세요.");
+    }
 
-      startBtn.onclick = () => {
-        recognition.start();
-        startBtn.disabled = true;
-        stopBtn.disabled = false;
-        logDiv.innerHTML += `<p><em>--- 회의 기록 시작 ---</em></p>`;
-      };
+    function startMeeting() {
+      if (!recognition) return;
+      isRecording = true;
+      speakerIndex = 1; // 시작 시 참석자 1로 초기화
+      document.getElementById("startBtn").disabled = true;
+      document.getElementById("stopBtn").disabled = false;
+      document.getElementById("status").innerText = "상태: 실시간 회의 기록 중...";
+      recognition.start();
+    }
 
-      stopBtn.onclick = () => {
-        startBtn.disabled = false;
-        stopBtn.disabled = true;
-        recognition.stop();
-        logDiv.innerHTML += `<p><em>--- 회의 기록 종료 ---</em></p>`;
-      };
+    function stopMeeting() {
+      isRecording = false;
+      document.getElementById("startBtn").disabled = false;
+      document.getElementById("stopBtn").disabled = true;
+      document.getElementById("status").innerText = "상태: 회의 종료됨";
+      if (recognition) recognition.stop();
+      appendLog("시스템", "--- 회의 기록 종료 ---");
+    }
+
+    function appendLog(speaker, text) {
+      const logDiv = document.getElementById("log");
+      const item = document.createElement("div");
+      item.className = "item";
+      item.innerHTML = `<strong>[${speaker}]</strong>: ${text}`;
+      logDiv.appendChild(item);
+      logDiv.scrollTop = logDiv.scrollHeight;
+    }
+
+    function sendToGoogleSheet(speaker, text) {
+      // URL이 비어있거나 기본 안내문구일 경우 전송 중단
+      if (!GAS_URL || GAS_URL.includes("여기에")) {
+        console.warn("GAS_URL이 설정되지 않았습니다.");
+        return;
+      }
+
+      const formData = new URLSearchParams();
+      formData.append("speaker", speaker);
+      formData.append("text", text);
+
+      fetch(GAS_URL, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formData.toString()
+      })
+      .then(() => console.log("전송 성공:", speaker, text))
+      .catch(err => console.error("시트 전송 실패:", err));
     }
   </script>
 </body>

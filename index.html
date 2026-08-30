@@ -76,7 +76,8 @@
   </div>
 
   <script>
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbwEXEx724Ov3sZ5YGPAiVT_5pjvY0FHV9f0P4bUsF_h9vYcrj90mpqPVcOmIdWSP-qT-A/exec"; 
+    // ⚠️ 아래 큰따옴표 안에 1단계에서 복사한 웹 앱 URL을 붙여넣으세요!
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbywF86kConRbc8RjjUIRTWQHNuSiFdSssOn2g24mfe_1MOMmJi8SVFkRa74xS4kNcr5vg/exec"; 
 
     let isRecording = false;
     let myName = "";
@@ -85,10 +86,22 @@
     let fetchTimer = null;
     let pingTimer = null;
 
-    // 강력 중복 차단 관련 변수
-    let lastProcessedText = "";
-    let lastProcessedTime = 0;
-    let isSending = false;
+    let lastSentText = "";
+    let lastSentTime = 0;
+
+    function jsonp(url, callback) {
+      const callbackName = 'jsonp_cb_' + Math.round(100000 * Math.random());
+      window[callbackName] = function(data) {
+        delete window[callbackName];
+        const scriptElem = document.getElementById(callbackName);
+        if (scriptElem) document.body.removeChild(scriptElem);
+        if (callback) callback(data);
+      };
+      const script = document.createElement('script');
+      script.id = callbackName;
+      script.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'callback=' + callbackName;
+      document.body.appendChild(script);
+    }
 
     const windowSpeech = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition;
@@ -103,35 +116,24 @@
         const text = event.results[0][0].transcript.trim();
         const now = Date.now();
 
-        // 1) 빈 문자열 차단
-        if (text.length === 0) return;
-
-        // 2) 동일한 문장이 3.5초 이내에 다시 들어오면 전송 차단 (3~4번 반복 완벽 필터링)
-        if (text === lastProcessedText && (now - lastProcessedTime) < 3500) {
-          return;
+        if (text.length > 0) {
+          // 3.5초 이내 동일 텍스트 반복 전송 차단
+          if (text === lastSentText && (now - lastSentTime) < 3500) {
+            return;
+          }
+          lastSentText = text;
+          lastSentTime = now;
+          sendToGoogleSheet(currentRoom, myName, text);
         }
-
-        // 3) 전송 중 상태라면 중복 차단
-        if (isSending) return;
-
-        isSending = true;
-        lastProcessedText = text;
-        lastProcessedTime = now;
-
-        sendToGoogleSheet(currentRoom, myName, text);
       };
 
-      recognition.onerror = () => {
-        isSending = false;
-      };
+      recognition.onerror = () => {};
 
       recognition.onend = () => {
-        isSending = false;
         if (isRecording) {
-          // 음성 인식 종료 후 0.5초(500ms) 여유를 두어 잔여 음성 중복 인식 방지
           setTimeout(() => {
             try { recognition.start(); } catch(e) {}
-          }, 500);
+          }, 400);
         }
       };
     } else {
@@ -139,13 +141,14 @@
     }
 
     window.onload = function() {
-      loadRoomList();
+      if (GAS_URL.indexOf("http") === 0) {
+        loadRoomList();
+      }
     };
 
     function loadRoomList() {
-      fetch(`${GAS_URL}?action=getRooms`)
-        .then(res => res.json())
-        .then(rooms => {
+      jsonp(`${GAS_URL}?action=getRooms`, function(rooms) {
+        if (Array.isArray(rooms)) {
           const select = document.getElementById("roomSelect");
           select.innerHTML = '<option value="">-- 진행 중인 회의 선택 --</option><option value="NEW">+ 새 회의방 직접 만들기</option>';
           rooms.forEach(room => {
@@ -154,7 +157,8 @@
             opt.innerText = room;
             select.appendChild(opt);
           });
-        }).catch(err => console.error("방 목록 실패:", err));
+        }
+      });
     }
 
     function onSelectRoomChange() {
@@ -162,6 +166,7 @@
       const roomInput = document.getElementById("roomName");
       if (select.value === "NEW") {
         roomInput.style.display = "block";
+        roomInput.value = "";
         roomInput.focus();
       } else {
         roomInput.style.display = "none";
@@ -183,8 +188,8 @@
       currentRoom = room;
       myName = nameInput.value.trim();
       lastFetchedRow = 0;
-      lastProcessedText = "";
-      lastProcessedTime = 0;
+      lastSentText = "";
+      lastSentTime = 0;
 
       document.getElementById("log").innerHTML = `<div class="item" style="color:#888; text-align:center;">--- [${currentRoom}] 회의 시작 ---</div>`;
 
@@ -221,36 +226,48 @@
     function sendToGoogleSheet(room, speaker, text) {
       if (!GAS_URL) return;
       const url = `${GAS_URL}?action=speech&room=${encodeURIComponent(room)}&speaker=${encodeURIComponent(speaker)}&text=${encodeURIComponent(text)}`;
-      
-      fetch(url)
-        .then(() => { isSending = false; })
-        .catch(() => { isSending = false; });
+      jsonp(url, function() {});
     }
 
     function sendPing() {
       if (!currentRoom || !myName) return;
       const url = `${GAS_URL}?action=ping&room=${encodeURIComponent(currentRoom)}&speaker=${encodeURIComponent(myName)}`;
-      fetch(url).catch(() => {});
+      jsonp(url, function() {});
     }
 
     function fetchData() {
       if (!currentRoom) return;
-      fetch(`${GAS_URL}?action=read&room=${encodeURIComponent(currentRoom)}&lastRow=${lastFetchedRow}`)
-        .then(res => res.json())
-        .then(data => {
-          if (!data) return;
+      jsonp(`${GAS_URL}?action=read&room=${encodeURIComponent(currentRoom)}&lastRow=${lastFetchedRow}`, function(data) {
+        if (!data) return;
 
-          if (data.speeches && data.speeches.length > 0) {
-            const logDiv = document.getElementById("log");
-            data.speeches.forEach(row => {
-              const [speaker, text] = row;
-              const item = document.createElement("div");
-              item.className = "item " + (speaker === myName ? "my-speech" : "other-speech");
-              item.innerHTML = `<strong>[${speaker}]</strong>: ${text}`;
-              logDiv.appendChild(item);
-            });
-            logDiv.scrollTop = logDiv.scrollHeight;
-          }
+        if (data.speeches && data.speeches.length > 0) {
+          const logDiv = document.getElementById("log");
+          data.speeches.forEach(row => {
+            const [speaker, text] = row;
+            const item = document.createElement("div");
+            item.className = "item " + (speaker === myName ? "my-speech" : "other-speech");
+            item.innerHTML = `<strong>[${speaker}]</strong>: ${text}`;
+            logDiv.appendChild(item);
+          });
+          logDiv.scrollTop = logDiv.scrollHeight;
+        }
 
-          if (typeof data.totalRows !== 'undefined') {
-            lastFetchedRow = data.totalRows
+        if (typeof data.totalRows !== 'undefined') {
+          lastFetchedRow = data.totalRows;
+        }
+
+        if (data.users) {
+          const userListDiv = document.getElementById("userList");
+          userListDiv.innerHTML = "";
+          data.users.forEach(user => {
+            const uDiv = document.createElement("div");
+            uDiv.className = "user-item " + (user === myName ? "me" : "");
+            uDiv.innerHTML = `<span>👤 ${user}</span> ${user === myName ? '<small>(나)</small>' : ''}`;
+            userListDiv.appendChild(uDiv);
+          });
+        }
+      });
+    }
+  </script>
+</body>
+</html>

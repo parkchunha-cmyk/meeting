@@ -76,7 +76,7 @@
   </div>
 
   <script>
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbyEkAh0fefLhGgfkpmvgYhp25P7u-KSCdoBJukO2Z6_C39AHEWkmTH81r0gLzkMXnZcPA/exec"; 
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbxBgDfQyp9grnqhDBH0r8OBeg3yYuc2GdHI3JSt6UY05zkC3LQk0Nh7hIoiEJWO31L1VQ/exec"; 
 
     let isRecording = false;
     let myName = "";
@@ -98,7 +98,6 @@
       recognition.lang = 'ko-KR';
 
       recognition.onresult = (event) => {
-        // [중복 차단 핵심] 전체 배열을 훑지 않고, '이번 이벤트로 새로 들어온 인덱스'만 확인
         const currentIndex = event.resultIndex;
         const result = event.results[currentIndex];
 
@@ -106,7 +105,6 @@
           const text = result[0].transcript.trim();
           const now = Date.now();
 
-          // 이전 전송 텍스트와 정확히 같고 3초 이내라면 차단
           if (text.length > 0) {
             if (text === lastSentText && (now - lastSentTime) < 3000) {
               return;
@@ -119,9 +117,8 @@
       };
 
       recognition.onerror = (event) => {
-        console.error("음성 인식 오류:", event.error);
         if (event.error !== 'no-speech') {
-          document.getElementById("status").innerText = "상태: 음성 인식 재연결 중...";
+          console.error("음성 인식 오류:", event.error);
         }
       };
 
@@ -186,7 +183,7 @@
 
       currentRoom = room;
       myName = nameInput.value.trim();
-      lastFetchedRow = 0;
+      lastFetchedRow = 0; // 입장 시 조회 기준 초기화
       lastSentText = "";
       lastSentTime = 0;
 
@@ -203,9 +200,7 @@
       
       try {
         recognition.start();
-      } catch(e) {
-        console.log("인식 재시작 처리:", e);
-      }
+      } catch(e) {}
 
       sendPing();
       pingTimer = setInterval(sendPing, 8000);
@@ -264,19 +259,25 @@
         .then(data => {
           if (!data) return;
 
+          // 백엔드에서 넘겨준 시트의 최신 행 번호로 동기화 (무한 루프 방지 핵심)
+          if (data.lastRow && data.lastRow > lastFetchedRow) {
+            lastFetchedRow = data.lastRow;
+          }
+
+          // 대화 출력
           if (data.speeches && data.speeches.length > 0) {
             const logDiv = document.getElementById("log");
             data.speeches.forEach(row => {
-              const [speaker, text, rowNum] = row;
+              const [speaker, text] = row;
               const item = document.createElement("div");
               item.className = "item " + (speaker === myName ? "my-speech" : "other-speech");
               item.innerHTML = `<strong>[${speaker}]</strong>: ${text}`;
               logDiv.appendChild(item);
-              lastFetchedRow = rowNum;
             });
             logDiv.scrollTop = logDiv.scrollHeight;
           }
 
+          // 참석자 출력
           if (data.users) {
             const userListDiv = document.getElementById("userList");
             userListDiv.innerHTML = "";

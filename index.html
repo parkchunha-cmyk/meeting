@@ -46,7 +46,7 @@
       <option value="NEW">+ 새 회의방 직접 만들기</option>
     </select>
 
-    <input type="text" id="roomName" placeholder="회의명을 입력하세요 (예: 8월 직원회의)" style="display:none;" />
+    <input type="text" id="roomName" placeholder="회의명을 입력하세요 (예: 8월 시후네 가족회의)" style="display:none;" />
 
     <label>참석자 이름</label>
     <input type="text" id="userName" placeholder="이름을 입력하세요 (예: 박춘하)" />
@@ -76,7 +76,7 @@
   </div>
 
   <script>
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbwReZb4LdL84RVcQTwBNY0lEeNhZ2BkVZf6BWZF87hnVOFebFiWMpVYDMNcVdgpT9aFow/exec"; 
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbyEkAh0fefLhGgfkpmvgYhp25P7u-KSCdoBJukO2Z6_C39AHEWkmTH81r0gLzkMXnZcPA/exec"; 
 
     let isRecording = false;
     let myName = "";
@@ -98,24 +98,31 @@
       recognition.lang = 'ko-KR';
 
       recognition.onresult = (event) => {
-        const lastIndex = event.results.length - 1;
-        const text = event.results[lastIndex][0].transcript.trim();
-        const now = Date.now();
+        // [중복 차단 핵심] 전체 배열을 훑지 않고, '이번 이벤트로 새로 들어온 인덱스'만 확인
+        const currentIndex = event.resultIndex;
+        const result = event.results[currentIndex];
 
-        if (text.length > 0) {
-          // 중복 방지 (2초 이내 동일 문장 차단)
-          if (text === lastSentText && (now - lastSentTime) < 2000) {
-            return;
+        if (result && result.isFinal) {
+          const text = result[0].transcript.trim();
+          const now = Date.now();
+
+          // 이전 전송 텍스트와 정확히 같고 3초 이내라면 차단
+          if (text.length > 0) {
+            if (text === lastSentText && (now - lastSentTime) < 3000) {
+              return;
+            }
+            lastSentText = text;
+            lastSentTime = now;
+            sendToGoogleSheet(currentRoom, myName, text);
           }
-          lastSentText = text;
-          lastSentTime = now;
-          sendToGoogleSheet(currentRoom, myName, text);
         }
       };
 
       recognition.onerror = (event) => {
         console.error("음성 인식 오류:", event.error);
-        document.getElementById("status").innerText = "상태: 음성 인식 오류 (" + event.error + ")";
+        if (event.error !== 'no-speech') {
+          document.getElementById("status").innerText = "상태: 음성 인식 재연결 중...";
+        }
       };
 
       recognition.onend = () => {
@@ -180,6 +187,8 @@
       currentRoom = room;
       myName = nameInput.value.trim();
       lastFetchedRow = 0;
+      lastSentText = "";
+      lastSentTime = 0;
 
       document.getElementById("log").innerHTML = `<div class="item" style="color:#888; text-align:center;">--- [${currentRoom}] 회의 시작 ---</div>`;
 
@@ -195,10 +204,9 @@
       try {
         recognition.start();
       } catch(e) {
-        console.log("인식 재시작 시도:", e);
+        console.log("인식 재시작 처리:", e);
       }
 
-      // 회의 개설/입장 즉시 구글 시트에 기록 및 신호 보냄
       sendPing();
       pingTimer = setInterval(sendPing, 8000);
       fetchTimer = setInterval(fetchData, 1500);
@@ -256,7 +264,6 @@
         .then(data => {
           if (!data) return;
 
-          // 대화록 반영
           if (data.speeches && data.speeches.length > 0) {
             const logDiv = document.getElementById("log");
             data.speeches.forEach(row => {
@@ -270,7 +277,6 @@
             logDiv.scrollTop = logDiv.scrollHeight;
           }
 
-          // 참석자 명단 반영
           if (data.users) {
             const userListDiv = document.getElementById("userList");
             userListDiv.innerHTML = "";

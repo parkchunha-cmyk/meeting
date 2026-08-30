@@ -17,7 +17,6 @@
     button:disabled { background: #e0e0e0; color: #a0a0a0; cursor: not-allowed; }
     #status { font-weight: bold; color: #28a745; margin-bottom: 12px; text-align: center; }
     
-    /* 레이아웃 분할: 왼쪽 회의록, 오른쪽 참석자 명단 */
     .main-layout { display: flex; gap: 15px; flex-wrap: wrap; }
     .chat-section { flex: 2; min-width: 300px; }
     .user-section { flex: 1; min-width: 200px; }
@@ -78,7 +77,7 @@
   </div>
 
   <script>
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbwDZUoC3wCyS54AwKi7OYjRKye9NXvxR9yHwWwb1j_HaSSfVh2MI1X97jJ-wvVSeyHB3Q/exec"; 
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbyEkAh0fefLhGgfkpmvgYhp25P7u-KSCdoBJukO2Z6_C39AHEWkmTH81r0gLzkMXnZcPA/exec"; 
 
     let isRecording = false;
     let myName = "";
@@ -87,23 +86,37 @@
     let fetchTimer = null;
     let pingTimer = null;
 
+    // [중복 방지용 변수 추가]
+    let lastSentText = "";
+    let lastSentTime = 0;
+
     const windowSpeech = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition;
 
     if (windowSpeech) {
       recognition = new windowSpeech();
       recognition.continuous = true;
-      recognition.interimResults = true; // 실시간 처리 허용
+      recognition.interimResults = false; // 보조 이벤트 중복 차단
       recognition.lang = 'ko-KR';
 
       recognition.onresult = (event) => {
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          // isFinal이 true인 완전히 완료된 문장만 구글 시트로 1회 전송
-          if (event.results[i].isFinal) {
-            const text = event.results[i][0].transcript.trim();
-            if (text.length > 0) {
-              sendToGoogleSheet(currentRoom, myName, text);
+        const lastResultIndex = event.results.length - 1;
+        const result = event.results[lastResultIndex];
+
+        if (result.isFinal) {
+          const text = result[0].transcript.trim();
+          const now = Date.now();
+
+          // [핵심 차단 로직] 2초 이내 동일 문장 전송 시 강제 무시
+          if (text.length > 0) {
+            if (text === lastSentText && (now - lastSentTime) < 2000) {
+              console.log("중복 텍스트 감지되어 차단됨:", text);
+              return;
             }
+
+            lastSentText = text;
+            lastSentTime = now;
+            sendToGoogleSheet(currentRoom, myName, text);
           }
         }
       };
@@ -170,6 +183,8 @@
       currentRoom = room;
       myName = nameInput.value.trim();
       lastFetchedRow = 0;
+      lastSentText = "";
+      lastSentTime = 0;
 
       document.getElementById("log").innerHTML = `<div class="item" style="color:#888; text-align:center;">--- [${currentRoom}] 회의 시작 ---</div>`;
 
@@ -184,9 +199,8 @@
       
       recognition.start();
 
-      // 접속 신호 전송 및 주기적 갱신 시작 (1.5초 주기)
       sendPing();
-      pingTimer = setInterval(sendPing, 10000); // 10초마다 출석 유지 갱신
+      pingTimer = setInterval(sendPing, 10000);
       fetchTimer = setInterval(fetchData, 1500);
     }
 
@@ -242,7 +256,6 @@
         .then(data => {
           if (!data) return;
 
-          // 1. 대화 내역 업데이트
           if (data.speeches && data.speeches.length > 0) {
             const logDiv = document.getElementById("log");
             data.speeches.forEach(row => {
@@ -256,7 +269,6 @@
             logDiv.scrollTop = logDiv.scrollHeight;
           }
 
-          // 2. 참석자 명단 업데이트
           if (data.users) {
             const userListDiv = document.getElementById("userList");
             userListDiv.innerHTML = "";

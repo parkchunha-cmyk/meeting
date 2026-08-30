@@ -33,7 +33,7 @@
 </head>
 <body>
 
-  <h2>🎙️ 실시간 회의록 시스템</h2>
+  <h2>🎙️ 실시간 회의록 시스템 (v2.0)</h2>
 
   <div class="card">
     <div class="clearfix" style="margin-bottom: 5px;">
@@ -76,7 +76,7 @@
   </div>
 
   <script>
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbypNBvtJdEY1coJaxid5cL8ntpK_o2Ya32s9Hrq-Wo5_HuiRyDjFrl1_6SUie0L_Hh0iQ/exec"; 
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbyEkAh0fefLhGgfkpmvgYhp25P7u-KSCdoBJukO2Z6_C39AHEWkmTH81r0gLzkMXnZcPA/exec"; 
 
     let isRecording = false;
     let myName = "";
@@ -85,29 +85,31 @@
     let fetchTimer = null;
     let pingTimer = null;
 
+    // 화면에 이미 표시한 대화 기록 중복 검사 세트
+    const displayedTexts = new Set();
+    let lastSentText = "";
+
     const windowSpeech = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition;
 
     if (windowSpeech) {
       recognition = new windowSpeech();
-      // 중복 완전 방지: continuous를 false로 설정하여 한 번 인식 후 자동 종료시킴
       recognition.continuous = false;
       recognition.interimResults = false;
       recognition.lang = 'ko-KR';
 
       recognition.onresult = (event) => {
         const text = event.results[0][0].transcript.trim();
-        if (text.length > 0) {
+        // 동일 문장 음성 중복 전송 차단
+        if (text.length > 0 && text !== lastSentText) {
+          lastSentText = text;
           sendToGoogleSheet(currentRoom, myName, text);
         }
       };
 
-      recognition.onerror = (event) => {
-        // 오류 발생 시 무시하고 다음 루프로 진행
-      };
+      recognition.onerror = () => {};
 
       recognition.onend = () => {
-        // 녹음 상태가 유지 중이면 0.2초 후 새 세션 시작 (단발성 연속 실행)
         if (isRecording) {
           setTimeout(() => {
             try { recognition.start(); } catch(e) {}
@@ -115,7 +117,7 @@
         }
       };
     } else {
-      alert("이 브라우저는 음성 인식을 지원하지 않습니다. Chrome 브라우저를 사용해 주세요.");
+      alert("Chrome 브라우저를 사용해 주세요.");
     }
 
     window.onload = function() {
@@ -134,7 +136,7 @@
             opt.innerText = room;
             select.appendChild(opt);
           });
-        }).catch(err => console.error("방 목록 불러오기 실패:", err));
+        }).catch(err => console.error("방 목록 실패:", err));
     }
 
     function onSelectRoomChange() {
@@ -155,20 +157,16 @@
       const nameInput = document.getElementById("userName");
 
       let room = select.value === "NEW" ? roomInput.value.trim() : select.value;
-      if (!room) {
-        alert("회의방을 선택하거나 회의명을 입력해 주세요.");
-        return;
-      }
-
-      if (!nameInput.value.trim()) {
-        alert("이름을 입력해 주세요.");
-        nameInput.focus();
+      if (!room || !nameInput.value.trim()) {
+        alert("회의방과 이름을 모두 입력해 주세요.");
         return;
       }
 
       currentRoom = room;
       myName = nameInput.value.trim();
       lastFetchedRow = 0;
+      displayedTexts.clear();
+      lastSentText = "";
 
       document.getElementById("log").innerHTML = `<div class="item" style="color:#888; text-align:center;">--- [${currentRoom}] 회의 시작 ---</div>`;
 
@@ -179,11 +177,9 @@
 
       document.getElementById("startBtn").disabled = true;
       document.getElementById("stopBtn").disabled = false;
-      document.getElementById("status").innerText = `상태: [${currentRoom}] - [${myName}]님 녹음 및 참여 중`;
+      document.getElementById("status").innerText = `상태: [${currentRoom}] - [${myName}]님 참여 중`;
       
-      try {
-        recognition.start();
-      } catch(e) {}
+      try { recognition.start(); } catch(e) {}
 
       sendPing();
       pingTimer = setInterval(sendPing, 8000);
@@ -197,7 +193,7 @@
       document.getElementById("userName").disabled = false;
       document.getElementById("startBtn").disabled = false;
       document.getElementById("stopBtn").disabled = true;
-      document.getElementById("status").innerText = "상태: 회의 퇴장됨";
+      document.getElementById("status").innerText = "상태: 퇴장됨";
       
       if (recognition) recognition.stop();
       if (fetchTimer) clearInterval(fetchTimer);
@@ -206,7 +202,6 @@
 
     function sendToGoogleSheet(room, speaker, text) {
       if (!GAS_URL) return;
-
       const formData = new URLSearchParams();
       formData.append("action", "speech");
       formData.append("room", room);
@@ -250,12 +245,18 @@
             const logDiv = document.getElementById("log");
             data.speeches.forEach(row => {
               const [speaker, text] = row;
-              const item = document.createElement("div");
-              item.className = "item " + (speaker === myName ? "my-speech" : "other-speech");
-              item.innerHTML = `<strong>[${speaker}]</strong>: ${text}`;
-              logDiv.appendChild(item);
+              const uniqueKey = `${speaker}:${text}`;
+              
+              // [화면 중복 차단] 이미 화면에 출력한 발언이면 무시
+              if (!displayedTexts.has(uniqueKey)) {
+                displayedTexts.add(uniqueKey);
+                const item = document.createElement("div");
+                item.className = "item " + (speaker === myName ? "my-speech" : "other-speech");
+                item.innerHTML = `<strong>[${speaker}]</strong>: ${text}`;
+                logDiv.appendChild(item);
+                logDiv.scrollTop = logDiv.scrollHeight;
+              }
             });
-            logDiv.scrollTop = logDiv.scrollHeight;
           }
 
           if (data.users) {

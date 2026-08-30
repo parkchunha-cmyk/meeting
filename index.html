@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>다중 접속 실시간 회의록</title>
+  <title>실시간 공유 다중 회의록</title>
   <style>
     body { font-family: sans-serif; padding: 20px; max-width: 600px; margin: 0 auto; background: #f4f6f8; }
     .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 15px; }
@@ -13,13 +13,15 @@
     .btn-stop { background: #dc3545; color: white; }
     button:disabled { background: #ccc; cursor: not-allowed; }
     #status { font-weight: bold; color: #28a745; margin-bottom: 10px; text-align: center; }
-    #log { border: 1px solid #eee; padding: 15px; height: 300px; overflow-y: auto; background: #fafafa; border-radius: 6px; }
-    .item { margin-bottom: 10px; padding-bottom: 5px; border-bottom: 1px solid #e9ecef; }
+    #log { border: 1px solid #eee; padding: 15px; height: 350px; overflow-y: auto; background: #fafafa; border-radius: 6px; }
+    .item { margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #e9ecef; font-size: 15px; line-height: 1.4; }
+    .my-speech { color: #0056b3; font-weight: 500; }
+    .other-speech { color: #333; }
   </style>
 </head>
 <body>
 
-  <h2>🎙️ 다중 접속 회의록</h2>
+  <h2>🎙️ 실시간 공유 회의록</h2>
 
   <div class="card">
     <label style="font-size:14px; color:#555;">참석자 이름</label>
@@ -32,16 +34,18 @@
   <div class="card">
     <div id="status">상태: 대기 중</div>
     <div id="log">
-      <div class="item">--- 내 발언 기록 ---</div>
+      <div class="item" style="color:#888;">--- 실시간 전체 회의 기록 ---</div>
     </div>
   </div>
 
   <script>
-    // 본인의 Apps Script 웹 앱 URL
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbxE3CFxjimRsZpW5m_WcmKK2F6UsVwhTDGChpLESkQq384ecX5roI7OdErvZz3wGiJ4-A/exec"; 
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbyKAvWx8zIYIeubV8tgpev-zh_xy7CVYNW9DsEkut7x_0VjFQCFO9Ek2PbWnD47n300dQ/exec"; 
 
     let isRecording = false;
     let myName = "";
+    let lastFetchedRow = 0; // 마지막으로 불러온 데이터 위치
+    let fetchTimer = null;
+
     const windowSpeech = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition;
 
@@ -56,13 +60,8 @@
         const text = event.results[lastResultIndex][0].transcript.trim();
 
         if (text.length > 0) {
-          appendLog(myName, text);
           sendToGoogleSheet(myName, text);
         }
-      };
-
-      recognition.onerror = (event) => {
-        console.error("음성 인식 오류:", event.error);
       };
 
       recognition.onend = () => {
@@ -90,9 +89,12 @@
 
       document.getElementById("startBtn").disabled = true;
       document.getElementById("stopBtn").disabled = false;
-      document.getElementById("status").innerText = `상태: [${myName}]님 음성 기록 중...`;
+      document.getElementById("status").innerText = `상태: [${myName}]님 실시간 참여 중...`;
       
       recognition.start();
+
+      // 1.5초마다 구글 시트에서 새로운 발언 내역을 당겨옴
+      fetchTimer = setInterval(fetchSheetData, 1500);
     }
 
     function stopMeeting() {
@@ -103,22 +105,15 @@
       document.getElementById("status").innerText = "상태: 회의 퇴장됨";
       
       if (recognition) recognition.stop();
-      appendLog("시스템", "--- 회의 종료 ---");
+      if (fetchTimer) clearInterval(fetchTimer);
     }
 
-    function appendLog(speaker, text) {
-      const logDiv = document.getElementById("log");
-      const item = document.createElement("div");
-      item.className = "item";
-      item.innerHTML = `<strong>[${speaker}]</strong>: ${text}`;
-      logDiv.appendChild(item);
-      logDiv.scrollTop = logDiv.scrollHeight;
-    }
-
+    // 구글 시트로 발언 내역 전송
     function sendToGoogleSheet(speaker, text) {
       if (!GAS_URL) return;
 
       const formData = new URLSearchParams();
+      formData.append("action", "write");
       formData.append("speaker", speaker);
       formData.append("text", text);
 
@@ -127,7 +122,33 @@
         mode: "no-cors",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: formData.toString()
-      }).catch(err => console.error("시트 전송 실패:", err));
+      });
+    }
+
+    // 구글 시트에서 실시간 대화 내역 가져오기
+    function fetchSheetData() {
+      fetch(`${GAS_URL}?action=read&lastRow=${lastFetchedRow}`)
+        .then(res => res.json())
+        .then(data => {
+          if (data && data.length > 0) {
+            const logDiv = document.getElementById("log");
+            
+            data.forEach(row => {
+              const [speaker, text, rowNum] = row;
+              
+              const item = document.createElement("div");
+              item.className = "item " + (speaker === myName ? "my-speech" : "other-speech");
+              item.innerHTML = `<strong>[${speaker}]</strong>: ${text}`;
+              logDiv.appendChild(item);
+              
+              // 읽은 마지막 행 업데이트
+              lastFetchedRow = rowNum;
+            });
+
+            logDiv.scrollTop = logDiv.scrollHeight;
+          }
+        })
+        .catch(err => console.error("데이터 동기화 에러:", err));
     }
   </script>
 </body>

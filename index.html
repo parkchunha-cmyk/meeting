@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>실시간 다중 회의록</title>
+  <title>실시간 회의록 시스템</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; max-width: 900px; margin: 0 auto; background: #f4f6f8; color: #333; }
     .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 15px; }
@@ -13,16 +13,15 @@
     button { width: 100%; padding: 13px; font-size: 16px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; transition: 0.2s; }
     .btn-start { background: #007bff; color: white; margin-bottom: 8px; }
     .btn-stop { background: #dc3545; color: white; }
-    .btn-refresh { background: #6c757d; color: white; padding: 8px 12px; font-size: 13px; width: auto; float: right; margin-top: -5px; }
+    .btn-refresh { background: #6c757d; color: white; padding: 6px 10px; font-size: 12px; width: auto; float: right; margin-top: -3px; }
     button:disabled { background: #e0e0e0; color: #a0a0a0; cursor: not-allowed; }
     #status { font-weight: bold; color: #28a745; margin-bottom: 12px; text-align: center; }
     
     .main-layout { display: flex; gap: 15px; flex-wrap: wrap; }
-    .chat-section { flex: 2; min-width: 300px; }
+    .chat-section { flex: 2; min-width: 280px; }
     .user-section { flex: 1; min-width: 200px; }
 
-    #log { border: 1px solid #edf2f7; padding: 15px; height: 380px; overflow-y: auto; background: #fafafa; border-radius: 8px; }
-    #userList { border: 1px solid #edf2f7; padding: 15px; height: 380px; overflow-y: auto; background: #fafafa; border-radius: 8px; }
+    #log, #userList { border: 1px solid #edf2f7; padding: 15px; height: 350px; overflow-y: auto; background: #fafafa; border-radius: 8px; }
     
     .item { margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #e9ecef; font-size: 15px; line-height: 1.4; word-break: break-all; }
     .user-item { padding: 8px 12px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 8px; font-size: 14px; display: flex; align-items: center; justify-content: space-between; }
@@ -38,7 +37,7 @@
 
   <div class="card">
     <div class="clearfix" style="margin-bottom: 5px;">
-      <label style="float:left;">회의방 선택 또는 입력</label>
+      <label style="float:left;">회의방 선택 또는 새로 만들기</label>
       <button class="btn-refresh" onclick="loadRoomList()">방 목록 갱신</button>
     </div>
     
@@ -77,7 +76,7 @@
   </div>
 
   <script>
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbyEkAh0fefLhGgfkpmvgYhp25P7u-KSCdoBJukO2Z6_C39AHEWkmTH81r0gLzkMXnZcPA/exec"; 
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbwReZb4LdL84RVcQTwBNY0lEeNhZ2BkVZf6BWZF87hnVOFebFiWMpVYDMNcVdgpT9aFow/exec"; 
 
     let isRecording = false;
     let myName = "";
@@ -86,7 +85,6 @@
     let fetchTimer = null;
     let pingTimer = null;
 
-    // [중복 방지용 변수 추가]
     let lastSentText = "";
     let lastSentTime = 0;
 
@@ -96,29 +94,28 @@
     if (windowSpeech) {
       recognition = new windowSpeech();
       recognition.continuous = true;
-      recognition.interimResults = false; // 보조 이벤트 중복 차단
+      recognition.interimResults = false;
       recognition.lang = 'ko-KR';
 
       recognition.onresult = (event) => {
-        const lastResultIndex = event.results.length - 1;
-        const result = event.results[lastResultIndex];
+        const lastIndex = event.results.length - 1;
+        const text = event.results[lastIndex][0].transcript.trim();
+        const now = Date.now();
 
-        if (result.isFinal) {
-          const text = result[0].transcript.trim();
-          const now = Date.now();
-
-          // [핵심 차단 로직] 2초 이내 동일 문장 전송 시 강제 무시
-          if (text.length > 0) {
-            if (text === lastSentText && (now - lastSentTime) < 2000) {
-              console.log("중복 텍스트 감지되어 차단됨:", text);
-              return;
-            }
-
-            lastSentText = text;
-            lastSentTime = now;
-            sendToGoogleSheet(currentRoom, myName, text);
+        if (text.length > 0) {
+          // 중복 방지 (2초 이내 동일 문장 차단)
+          if (text === lastSentText && (now - lastSentTime) < 2000) {
+            return;
           }
+          lastSentText = text;
+          lastSentTime = now;
+          sendToGoogleSheet(currentRoom, myName, text);
         }
+      };
+
+      recognition.onerror = (event) => {
+        console.error("음성 인식 오류:", event.error);
+        document.getElementById("status").innerText = "상태: 음성 인식 오류 (" + event.error + ")";
       };
 
       recognition.onend = () => {
@@ -129,7 +126,7 @@
         }
       };
     } else {
-      alert("이 브라우저는 음성 인식을 지원하지 않습니다. Chrome/Safari를 사용해 주세요.");
+      alert("이 브라우저는 음성 인식을 지원하지 않습니다. Chrome 브라우저를 사용해 주세요.");
     }
 
     window.onload = function() {
@@ -148,7 +145,7 @@
             opt.innerText = room;
             select.appendChild(opt);
           });
-        }).catch(err => console.error("방 목록 로딩 실패:", err));
+        }).catch(err => console.error("방 목록 불러오기 실패:", err));
     }
 
     function onSelectRoomChange() {
@@ -183,8 +180,6 @@
       currentRoom = room;
       myName = nameInput.value.trim();
       lastFetchedRow = 0;
-      lastSentText = "";
-      lastSentTime = 0;
 
       document.getElementById("log").innerHTML = `<div class="item" style="color:#888; text-align:center;">--- [${currentRoom}] 회의 시작 ---</div>`;
 
@@ -195,12 +190,17 @@
 
       document.getElementById("startBtn").disabled = true;
       document.getElementById("stopBtn").disabled = false;
-      document.getElementById("status").innerText = `상태: [${currentRoom}] - [${myName}]님 참여 중`;
+      document.getElementById("status").innerText = `상태: [${currentRoom}] - [${myName}]님 녹음 및 참여 중`;
       
-      recognition.start();
+      try {
+        recognition.start();
+      } catch(e) {
+        console.log("인식 재시작 시도:", e);
+      }
 
+      // 회의 개설/입장 즉시 구글 시트에 기록 및 신호 보냄
       sendPing();
-      pingTimer = setInterval(sendPing, 10000);
+      pingTimer = setInterval(sendPing, 8000);
       fetchTimer = setInterval(fetchData, 1500);
     }
 
@@ -256,6 +256,7 @@
         .then(data => {
           if (!data) return;
 
+          // 대화록 반영
           if (data.speeches && data.speeches.length > 0) {
             const logDiv = document.getElementById("log");
             data.speeches.forEach(row => {
@@ -269,6 +270,7 @@
             logDiv.scrollTop = logDiv.scrollHeight;
           }
 
+          // 참석자 명단 반영
           if (data.users) {
             const userListDiv = document.getElementById("userList");
             userListDiv.innerHTML = "";
